@@ -1,0 +1,30 @@
+name: Ergebnis teilen · Share a result
+description: Wird von Gimbo Bench ausgefüllt (Ergebnisse → Online teilen) · Filled in by Gimbo Bench (Results → Share online)
+title: "Ergebnis: "
+labels: ["ergebnis"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Deutsch:** Dieses Formular füllt Gimbo Bench aus. Prüfe die Angaben und klicke auf *Create*. Eine Action prüft das Ergebnis (jeder Punktwert wird aus dem Messwert nachgerechnet) und nimmt es in die Online-Liste auf. Dein GitHub-Name steht dann öffentlich beim Ergebnis. Gesendet werden nur Hardware, Messwerte, Punkte und Testversion: keine Namen, kein PC-Name, keine Seriennummern, keine Notiz.
+
+        **English:** Gimbo Bench fills in this form. Check the details and click *Create*. An action checks the result (every score is recalculated from the measured value) and adds it to the online list. Your GitHub name will then be shown publicly with the result. Only hardware, measurements, points and test version are sent: no names, no PC name, no serial numbers, no note.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Prozessor, Grafikkarte, Arbeitsspeicher und Punkte · Processor, graphics card, memory and points
+  - type: textarea
+    id: daten
+    attributes:
+      label: Daten · Data
+      description: Von Gimbo Bench erzeugt, bitte nicht ändern. Leer? Die Daten liegen in der Zwischenablage, hier einfügen (Strg+V). · Created by Gimbo Bench, please do not change. Empty? The data is on the clipboard, paste it here (Ctrl+V).
+    validations:
+      required: true
+  - type: checkboxes
+    id: zustimmung
+    attributes:
+      label: Einverständnis · Consent
+      options:
+        - label: Das Ergebnis darf mit meinem GitHub-Namen öffentlich erscheinen. · The result may be shown publicly with my GitHub name.
+          required: true

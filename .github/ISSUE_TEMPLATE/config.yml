@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Fragen und Fehler zu Gimbo Bench · Questions and bugs in Gimbo Bench
+    url: https://github.com/Hiarni/Gimbo-Bench/issues
+    about: Alles, was kein Ergebnis ist · Anything that is not a result

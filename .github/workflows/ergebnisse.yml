@@ -1,0 +1,47 @@
+# Nimmt eingereichte Ergebnisse auf (tools/accept.py) und entfernt sie auf Wunsch wieder.
+# Issue-Texte sind fremde Eingaben: sie werden nur im Python-Skript gelesen, nie in Befehle eingesetzt.
+name: Ergebnisse
+
+on:
+  issues:
+    types: [opened, edited, reopened, labeled]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '17 * * * *' # stündlich nachholen, falls ein Lauf ausgefallen ist
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  markieren:
+    # „/entfernen“ als Label vormerken; läuft ohne Warteschlange, damit kein Wunsch verloren geht
+    if: github.event_name == 'issue_comment'
+    runs-on: ubuntu-latest
+    outputs:
+      marked: ${{ steps.mark.outputs.marked }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: mark
+        run: python3 tools/accept.py markieren
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  aufnehmen:
+    needs: markieren
+    if: always() && (github.event_name != 'issue_comment' || needs.markieren.outputs.marked == 'true')
+    runs-on: ubuntu-latest
+    # immer nur ein Lauf schreibt; ein wartender Lauf arbeitet ohnehin alle offenen Issues ab
+    concurrency:
+      group: ergebnisse
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - run: python3 tools/accept.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

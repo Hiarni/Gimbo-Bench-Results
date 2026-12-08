@@ -1,0 +1,32 @@
+{
+  "_": "Bezugswerte je Testversion, genau wie in Gimbo Bench (app/src/GimboBench.Core/Bench/Scoring.cs). 10 000 Punkte = Bezugswert.",
+  "base": 10000,
+  "weights": { "Cpu": 0.30, "Gpu": 0.35, "Memory": 0.15, "Disk": 0.20 },
+  "lowerIsBetter": ["mem.latency"],
+  "versions": {
+    "2": {
+      "cpu.render.1": 0.875,
+      "cpu.render.n": 6.90,
+      "cpu.lz.1": 123,
+      "cpu.lz.n": 891,
+      "cpu.nbody.1": 59.4,
+      "cpu.nbody.n": 408,
+      "cpu.crypto.1": 3728,
+      "cpu.crypto.n": 41130,
+      "mem.read": 41.7,
+      "mem.write": 25.4,
+      "mem.copy": 39.7,
+      "mem.latency": 86.8,
+      "disk.seq.q8.read": 3151,
+      "disk.seq.q8.write": 1297,
+      "disk.seq.q1.read": 1696,
+      "disk.seq.q1.write": 1276,
+      "disk.rnd.q32.read": 788,
+      "disk.rnd.q32.write": 1058,
+      "disk.rnd.q1.read": 47.0,
+      "disk.rnd.q1.write": 85.7,
+      "gpu.flops": 39.1,
+      "gpu.bandwidth": 500
+    }
+  }
+}
