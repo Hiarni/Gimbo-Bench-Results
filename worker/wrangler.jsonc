@@ -1,0 +1,24 @@
+// Cloudflare Worker: Eingang für geteilte Ergebnisse (Ablauf in src/index.js, Einrichtung mit Gimbo-Bench-Tools/cloudflare-einrichten.ps1)
+{
+	"name": "gimbo-bench",
+	"main": "src/index.js",
+	"compatibility_date": "2026-12-01",
+	"workers_dev": true,
+	// KV „INBOX“ (Warteschlange) trägt die Einrichtung ein: wrangler kv namespace create INBOX --binding INBOX --update-config
+	"ratelimits": [
+		{
+			"name": "RATE",
+			"namespace_id": "4711",
+			"simple": {
+				"limit": 5,
+				"period": 60
+			}
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "INBOX",
+			"id": "0ea31460539a43b89dfe86d9cca7157e"
+		}
+	]
+}

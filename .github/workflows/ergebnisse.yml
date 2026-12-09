@@ -1,5 +1,6 @@
 # Nimmt eingereichte Ergebnisse auf (tools/accept.py) und entfernt sie auf Wunsch wieder.
-# Issue-Texte sind fremde Eingaben: sie werden nur im Python-Skript gelesen, nie in Befehle eingesetzt.
+# Seit Gimbo Bench 1.2 kommen sie über den Cloudflare-Worker (worker/): alle 10 Minuten abholen, oder sofort, wenn der Worker anstößt.
+# Issue-Texte und der Eingang sind fremde Eingaben: sie werden nur im Python-Skript gelesen, nie in Befehle eingesetzt.
 name: Ergebnisse
 
 on:
@@ -7,8 +8,10 @@ on:
     types: [opened, edited, reopened, labeled]
   issue_comment:
     types: [created]
+  repository_dispatch:
+    types: [eingang]
   schedule:
-    - cron: '17 * * * *' # stündlich nachholen, falls ein Lauf ausgefallen ist
+    - cron: '*/10 * * * *' # Eingang des Workers abholen
   workflow_dispatch:
 
 permissions:
@@ -45,3 +48,4 @@ jobs:
       - run: python3 tools/accept.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          INBOX_KEY: ${{ secrets.INBOX_KEY }}

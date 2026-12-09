@@ -2,6 +2,10 @@
 """Nimmt eingereichte Gimbo-Bench-Ergebnisse auf (läuft in der GitHub-Action dieses Repos).
 
 Ablauf:
+  * Eingang (seit Gimbo Bench 1.2): Die App schickt Ergebnisse mit einem Klick an den Cloudflare-Worker (Ordner worker/),
+    ohne Konto. Dieses Skript holt dort die Warteschlange ab (Geheimnis INBOX_KEY), prüft jedes Ergebnis wie unten,
+    nimmt es auf und quittiert erst nach dem Hochladen. Entfernen geht über den geheimen Schlüssel, den nur die App kennt:
+    gespeichert ist nur owner = sha256("<schlüssel>:<id>").
   * Jedes offene Issue mit Gimbo-Bench-Daten („GB1.…“) wird geprüft: Format, Testversion, jeder Punktwert wird aus
     dem Messwert nachgerechnet, Art und Bereiche müssen zusammenpassen. Gültige Ergebnisse landen in
     results/<id>.json, index.json wird neu gebaut, das Issue bekommt eine Antwort und wird geschlossen.
@@ -14,7 +18,7 @@ In der Action:  python accept.py            (alle offenen Ergebnis-Issues und En
                 python accept.py markieren  (bei einem Kommentar: „/entfernen“ als Label vormerken)
 Ohne GitHub (zum Testen):  python accept.py --offline <datei-mit-issue-text> [--user name]
 """
-import base64, datetime as dt, gzip, json, math, os, re, subprocess, sys, time, urllib.error, urllib.request
+import base64, datetime as dt, gzip, hashlib, hmac, json, math, os, re, subprocess, sys, time, urllib.error, urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 RESULTS = os.path.join(ROOT, 'results')
@@ -206,15 +210,17 @@ def build_index():
             data = json.load(open(os.path.join(RESULTS, name), encoding='utf-8'))
             entries.append(summary(data['run'], data['meta']))
     entries.sort(key=lambda e: e['added'], reverse=True)
-    index = {'v': 1, 'updated': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'count': len(entries), 'results': entries}
+    index = {'v': 1, 'api': CONFIG.get('api', ''), 'updated': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'count': len(entries), 'results': entries}
     with open(INDEX, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(index, f, ensure_ascii=False, separators=(',', ':'))
     return index
 
 
-def store(run, user, issue):
+def store(run, user, issue, owner=None):
     os.makedirs(RESULTS, exist_ok=True)
     meta = {'user': user, 'issue': issue, 'added': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+    if owner:
+        meta['owner'] = owner
     with open(os.path.join(RESULTS, run['Id'] + '.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'meta': meta, 'run': run}, f, ensure_ascii=False, separators=(',', ':'))
     return meta
@@ -332,6 +338,73 @@ def accept(repo, owner, issues, known):
     return done
 
 
+# ---------------------------------------------------------------------------------------------- Eingang (Worker)
+
+HEX64 = re.compile(r'^[0-9a-f]{64}$')
+
+
+def owner_of(secret, rid):
+    """So steht der Besitzer im Ergebnis: Hash aus geheimem Schlüssel und Kennung (je Ergebnis anders, nicht verknüpfbar)."""
+    return hashlib.sha256(f'{secret}:{rid}'.encode()).hexdigest()
+
+
+def worker(method, path, body=None):
+    api, secret = CONFIG.get('api', '').rstrip('/'), os.environ.get('INBOX_KEY', '')
+    req = urllib.request.Request(api + path, method=method, data=json.dumps(body).encode() if body is not None else None)
+    req.add_header('Authorization', 'Bearer ' + secret)
+    req.add_header('User-Agent', 'gimbo-bench-action')
+    if body is not None:
+        req.add_header('Content-Type', 'application/json')
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read() or b'null')
+
+
+def inbox_items():
+    """Warteschlange des Workers; leer, solange api oder INBOX_KEY fehlen (dann läuft nur der Weg über Issues)."""
+    if not CONFIG.get('api', '').startswith('https://') or len(os.environ.get('INBOX_KEY', '')) < 32:
+        return []
+    got = worker('GET', '/eingang')
+    return [i for i in (got or {}).get('items', []) if isinstance(i, dict) and isinstance(i.get('key'), str)]
+
+
+def take_inbox(items, known):
+    """Eingang in der Reihenfolge des Eingangs abarbeiten (Schlüssel „q:<ms>:<id>“ bzw. „r:<ms>:<id>“), damit
+    Teilen und gleich wieder Entfernen auch im selben Lauf richtig ausgehen. Gibt (aufgenommen, entfernt, Protokoll) zurück."""
+    def when(i):
+        parts = i['key'].split(':')
+        return int(parts[1]) if len(parts) > 2 and parts[1].isdigit() else 0
+    added, removed, log = 0, 0, []
+    for it in sorted(items, key=when):
+        k = it['key']
+        if k.startswith('r:'):
+            rid, secret = str(it.get('id', '')).lower(), it.get('secret')
+            meta = known.get(rid)
+            if meta and meta.get('owner') and isinstance(secret, str) and hmac.compare_digest(meta['owner'], owner_of(secret, rid)):
+                os.remove(os.path.join(RESULTS, rid + '.json'))
+                del known[rid]
+                removed += 1
+                log.append(f'{k}: entfernt')
+            else:
+                log.append(f'{k}: nicht entfernt (unbekannt oder falscher Schlüssel)')
+            continue
+        owner = str(it.get('owner', '')).lower()
+        try:
+            if not HEX64.match(owner):
+                raise Rejected('Besitzer fehlt.', 'Owner missing.')
+            run = check(decode(str(it.get('data', ''))))
+            if run['Id'] in known:
+                same = hmac.compare_digest(known[run['Id']].get('owner', ''), owner)
+                log.append(f'{k}: ' + ('schon aufgenommen' if same else 'abgelehnt: Kennung schon vergeben'))
+                continue
+            meta = store(run, '', 0, owner)
+            known[run['Id']] = meta
+            added += 1
+            log.append(f"{k}: aufgenommen, {fmt(summary(run, meta)['total'])} Punkte")
+        except Rejected as e:
+            log.append(f'{k}: abgelehnt: {e.de}')
+    return added, removed, log
+
+
 def mark_removal(repo, owner, event):
     """Kommentar „/entfernen“: nur ein Label setzen. Das eigentliche Entfernen macht der Hauptlauf (immer nur einer schreibt)."""
     comment, issue = event['comment'], event['issue']
@@ -362,6 +435,14 @@ def removals(repo, known):
 
 
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == '--offline-inbox':
+        # Eingang ohne Worker: JSON-Datei mit {"items":[…]} wie von GET /eingang
+        items = json.load(open(sys.argv[2], encoding='utf-8'))['items']
+        known = existing()
+        added, removed, log = take_inbox(items, known)
+        build_index()
+        print(json.dumps({'added': added, 'removed': removed, 'log': log}, ensure_ascii=False))
+        return
     if len(sys.argv) >= 3 and sys.argv[1] == '--offline':
         body = open(sys.argv[2], encoding='utf-8').read()
         user = sys.argv[4] if len(sys.argv) >= 5 and sys.argv[3] == '--user' else 'test'
@@ -385,10 +466,13 @@ def main():
             f.write('marked=' + ('true' if marked else 'false') + '\n')
         return
     issues = open_issues(repo)
+    items = inbox_items()
     for attempt in range(4):
         known = existing()
         done = removals(repo, known) + accept(repo, owner, issues, known)
-        added, removed = sum(1 for d in done if d[3] == 'ok'), sum(1 for d in done if d[4] == ['entfernt'])
+        in_added, in_removed, log = take_inbox(items, known)
+        added = sum(1 for d in done if d[3] == 'ok') + in_added
+        removed = sum(1 for d in done if d[4] == ['entfernt']) + in_removed
         try:
             if added or removed:
                 build_index()
@@ -402,6 +486,11 @@ def main():
             time.sleep(3)
     else:
         raise RuntimeError('push failed')
+    for line in log:
+        print('Eingang', line)
+    if items:
+        # erst jetzt quittieren: ist der Lauf vorher abgebrochen, holt der nächste alles noch einmal ab
+        worker('POST', '/erledigt', {'keys': [i['key'] for i in items]})
     for number, de, en, close, labels, unmark in done:
         answer(repo, number, de, en, close, labels)
         if unmark:

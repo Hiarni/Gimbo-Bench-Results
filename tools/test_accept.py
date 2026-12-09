@@ -53,6 +53,46 @@ CASES = [
 ]
 
 
+def inbox_cases(work, repo):
+    """Eingang über den Worker: aufnehmen, doppelt, fremde Kennung, Entfernen nur mit dem richtigen Schlüssel."""
+    import hashlib
+    secret, rid = 'k' * 43, str(uuid.uuid4())
+    owner = hashlib.sha256(f'{secret}:{rid}'.encode()).hexdigest()
+    r = copy.deepcopy(run)
+    r['Id'] = rid
+    good = enc(r)
+    bad = copy.deepcopy(r)
+    bad['Id'] = str(uuid.uuid4())
+    setfirst('score', 1.5)(bad)
+    steps = [
+        ('Eingang gültig', [{'key': 'q:1:a', 'data': good, 'owner': owner}], (1, 0, 'aufgenommen')),
+        ('Eingang doppelt', [{'key': 'q:2:a', 'data': good, 'owner': owner}], (0, 0, 'schon aufgenommen')),
+        ('Eingang fremde Kennung', [{'key': 'q:3:a', 'data': good, 'owner': 'f' * 64}], (0, 0, 'schon vergeben')),
+        ('Eingang gefälscht', [{'key': 'q:4:b', 'data': enc(bad), 'owner': owner}], (0, 0, 'passen nicht')),
+        ('Eingang ohne Besitzer', [{'key': 'q:5:c', 'data': good, 'owner': 'x'}], (0, 0, 'Besitzer fehlt')),
+        ('Entfernen falsch', [{'key': 'r:6:a', 'id': rid, 'secret': 'z' * 43}], (0, 0, 'nicht entfernt')),
+        ('Entfernen richtig', [{'key': 'r:7:a', 'id': rid, 'secret': secret}], (0, 1, 'entfernt')),
+    ]
+    failed = 0
+    for name, items, (want_add, want_rm, expect) in steps:
+        case = os.path.join(work, 'inbox.json')
+        json.dump({'items': items}, open(case, 'w', encoding='utf-8'))
+        out = subprocess.run([sys.executable, '-I', '-X', 'utf8', os.path.join(repo, 'tools', 'accept.py'), '--offline-inbox', case],
+                             capture_output=True, text=True, encoding='utf-8').stdout.strip()
+        try:
+            got = json.loads(out)
+            ok = got['added'] == want_add and got['removed'] == want_rm and expect in ' '.join(got['log'])
+        except Exception:
+            ok = False
+        failed += not ok
+        print(('ok    ' if ok else 'FALSCH') + f' {name:22} {out[:110]}')
+    index = json.load(open(os.path.join(repo, 'index.json'), encoding='utf-8'))
+    ok = all(e['id'] != rid for e in index['results']) and 'api' in index and 'owner' not in json.dumps(index)
+    failed += not ok
+    print(('ok    ' if ok else 'FALSCH') + f' Index nach Entfernen   {index["count"]} Ergebnis(se), ohne Besitzer-Hash')
+    return failed
+
+
 def main():
     work = tempfile.mkdtemp(prefix='gimbo-accept-')
     try:
@@ -73,6 +113,7 @@ def main():
             ok = expect in out and (expect == 'OK') == out.startswith('OK')
             failed += not ok
             print(('ok    ' if ok else 'FALSCH') + f' {name:22} {out[:100]}')
+        failed += inbox_cases(work, repo)
         print('alle Gegenproben bestanden' if not failed else f'{failed} Gegenprobe(n) falsch')
         sys.exit(1 if failed else 0)
     finally:

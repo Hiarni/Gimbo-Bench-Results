@@ -2,5 +2,7 @@
   "_freigabe": "true: ein Ergebnis wird erst aufgenommen, wenn der Besitzer das Label „freigegeben“ setzt",
   "freigabe": false,
   "_maxProTag": "höchstens so viele aufgenommene Ergebnisse pro GitHub-Konto in 24 Stunden (der Besitzer ist ausgenommen)",
-  "maxProTag": 20
+  "maxProTag": 20,
+  "_api": "Adresse des Cloudflare-Workers (worker/), über den die App mit einem Klick teilt; steht auch in index.json, daher findet die App sie ohne Update",
+  "api": "https://gimbo-bench.hiarni.workers.dev"
 }

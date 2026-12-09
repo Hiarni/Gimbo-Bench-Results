@@ -1,0 +1,181 @@
+// Gimbo Bench · Eingang für geteilte Ergebnisse (Cloudflare Worker)
+//
+// Die App schickt ein Ergebnis mit einem Klick hierher, ohne Anmeldung. Der Worker prüft nur grob (Größe, Format,
+// Kennung, wie oft von dieser Adresse) und legt es in die Warteschlange (KV). Die GitHub-Action im Repo
+// Gimbo-Bench-Results holt die Warteschlange ab, rechnet jedes Ergebnis genau nach, nimmt es auf und quittiert.
+// Der Worker selbst kann nichts auf GitHub schreiben: er braucht dafür keinen Schlüssel.
+//
+//   POST /teilen      {"data":"GB1.…","owner":"<sha256 hex>"}        → 202
+//   POST /entfernen   {"id":"<guid>","key":"<geheimer Schlüssel>"}    → 202
+//   GET  /eingang     (nur Action, Authorization: Bearer INBOX_KEY)   → {"items":[…]}
+//   POST /erledigt    (nur Action) {"keys":["q:…","r:…"]}             → {"deleted":n}
+//
+// Bindungen: INBOX (KV), RATE (Rate Limiting), Geheimnis INBOX_KEY; optional GH_TOKEN zum sofortigen Anstoßen der Action.
+
+const MAX_BODY = 64 * 1024;
+const MAX_PER_DAY = 20; // geteilte Ergebnisse je Adresse und Tag
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX64 = /^[0-9a-f]{64}$/;
+const BLOB = /^GB1\.[A-Za-z0-9_-]{20,}$/;
+const REPO = 'Hiarni/Gimbo-Bench-Results';
+
+export default {
+	async fetch(request, env, ctx) {
+		const url = new URL(request.url);
+		try {
+			if (request.method === 'POST' && url.pathname === '/teilen') return await share(request, env, ctx);
+			if (request.method === 'POST' && url.pathname === '/entfernen') return await remove(request, env, ctx);
+			if (request.method === 'GET' && url.pathname === '/eingang') return await inbox(request, env);
+			if (request.method === 'POST' && url.pathname === '/erledigt') return await done(request, env);
+			if (request.method === 'GET' && url.pathname === '/') return json({ ok: true, name: 'Gimbo Bench' });
+			return json({ error: 'not found' }, 404);
+		} catch (e) {
+			if (e instanceof Refused) return json({ error: e.code }, e.status);
+			return json({ error: 'server' }, 500);
+		}
+	},
+};
+
+class Refused extends Error {
+	constructor(code, status = 400) {
+		super(code);
+		this.code = code;
+		this.status = status;
+	}
+}
+
+function json(body, status = 200) {
+	return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+}
+
+async function readJson(request) {
+	const len = Number(request.headers.get('content-length') || 0);
+	if (len > MAX_BODY) throw new Refused('too_large', 413);
+	const text = await request.text();
+	if (text.length > MAX_BODY) throw new Refused('too_large', 413);
+	try {
+		return JSON.parse(text);
+	} catch {
+		throw new Refused('bad_json');
+	}
+}
+
+async function sha256(text) {
+	const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+	return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Begrenzung je Adresse: kurz (Rate Limiting, ohne Speicher) und pro Tag (Zähler in KV, läuft nach 2 Tagen ab). */
+async function limit(request, env, kind) {
+	const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+	const who = (await sha256(ip + '|' + secret(env))).slice(0, 24); // Adresse nie im Klartext speichern
+	if (env.RATE) {
+		const { success } = await env.RATE.limit({ key: who });
+		if (!success) throw new Refused('slow_down', 429);
+	}
+	const day = new Date().toISOString().slice(0, 10);
+	const key = `d:${day}:${kind}:${who}`;
+	const n = Number((await env.INBOX.get(key)) || 0);
+	if (n >= MAX_PER_DAY) throw new Refused('daily_limit', 429);
+	return () => env.INBOX.put(key, String(n + 1), { expirationTtl: 2 * 86400 });
+}
+
+/** „GB1.“ + Base64url(gzip(JSON)) entpacken und die Eckdaten prüfen; die genaue Prüfung macht die Action. */
+async function peek(data) {
+	if (typeof data !== 'string' || !BLOB.test(data)) throw new Refused('bad_data');
+	let b64 = data.slice(4).replace(/-/g, '+').replace(/_/g, '/');
+	b64 += '='.repeat((4 - (b64.length % 4)) % 4);
+	let run;
+	try {
+		const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+		const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+		const text = await new Response(stream).text();
+		if (text.length > 2_000_000) throw new Error('too large');
+		run = JSON.parse(text);
+	} catch {
+		throw new Refused('bad_data');
+	}
+	if (!run || typeof run !== 'object' || !GUID.test(String(run.Id)) || !Number.isInteger(run.TestVersion) || !Array.isArray(run.Tests) || run.Tests.length === 0)
+		throw new Refused('bad_data');
+	return run;
+}
+
+async function share(request, env, ctx) {
+	const body = await readJson(request);
+	const owner = String(body.owner || '').toLowerCase();
+	if (!HEX64.test(owner)) throw new Refused('bad_owner');
+	const run = await peek(body.data);
+	const count = await limit(request, env, 's');
+	const id = String(run.Id).toLowerCase();
+	await env.INBOX.put(`q:${Date.now()}:${id}`, JSON.stringify({ data: body.data, owner, at: new Date().toISOString() }), { expirationTtl: 14 * 86400 });
+	await count();
+	ctx.waitUntil(nudge(env));
+	return json({ ok: true, id }, 202);
+}
+
+async function remove(request, env, ctx) {
+	const body = await readJson(request);
+	const id = String(body.id || '').toLowerCase();
+	const key = String(body.key || '');
+	if (!GUID.test(id) || key.length < 32 || key.length > 200) throw new Refused('bad_request');
+	const count = await limit(request, env, 'r');
+	await env.INBOX.put(`r:${Date.now()}:${id}`, JSON.stringify({ id, secret: key, at: new Date().toISOString() }), { expirationTtl: 14 * 86400 });
+	await count();
+	ctx.waitUntil(nudge(env));
+	return json({ ok: true, id }, 202);
+}
+
+/** Gemeinsamer Schlüssel mit der Action (ohne Zeilenende, falls er beim Setzen mitkam). */
+function secret(env) {
+	return String(env.INBOX_KEY || '').trim();
+}
+
+function authorized(request, env) {
+	const got = request.headers.get('authorization') || '';
+	return secret(env).length >= 32 && got === `Bearer ${secret(env)}`;
+}
+
+async function inbox(request, env) {
+	if (!authorized(request, env)) throw new Refused('unauthorized', 401);
+	const items = [];
+	for (const prefix of ['r:', 'q:']) {
+		let cursor;
+		do {
+			const page = await env.INBOX.list({ prefix, cursor, limit: 1000 });
+			for (const k of page.keys) {
+				const value = await env.INBOX.get(k.name);
+				if (value) items.push({ ...JSON.parse(value), key: k.name });
+				if (items.length >= 200) break;
+			}
+			cursor = page.list_complete || items.length >= 200 ? undefined : page.cursor;
+		} while (cursor);
+	}
+	return json({ items });
+}
+
+async function done(request, env) {
+	if (!authorized(request, env)) throw new Refused('unauthorized', 401);
+	const body = await readJson(request);
+	const keys = Array.isArray(body.keys) ? body.keys.filter((k) => typeof k === 'string' && /^[qr]:/.test(k)).slice(0, 500) : [];
+	await Promise.all(keys.map((k) => env.INBOX.delete(k)));
+	return json({ deleted: keys.length });
+}
+
+/** Optional: die Action sofort anstoßen statt auf ihren Zeitplan zu warten (nur mit GH_TOKEN; ohne passiert nichts). */
+async function nudge(env) {
+	if (!env.GH_TOKEN) return;
+	try {
+		await fetch(`https://api.github.com/repos/${REPO}/dispatches`, {
+			method: 'POST',
+			headers: {
+				authorization: `Bearer ${env.GH_TOKEN}`,
+				accept: 'application/vnd.github+json',
+				'user-agent': 'gimbo-bench-worker',
+				'content-type': 'application/json',
+			},
+			body: JSON.stringify({ event_type: 'eingang' }),
+		});
+	} catch {
+		// der Zeitplan der Action holt es ohnehin ab
+	}
+}

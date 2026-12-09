@@ -13,13 +13,13 @@
 ## How it works
 
 - **Browse and compare** in Gimbo Bench under *Online*, no account needed: search, filter, sort by points and compare any result test by test with your own. After every test Gimbo Bench shows similar systems.
-- **Share:** in Gimbo Bench under *Results*, pick your result and click *Share online*. Gimbo Bench shows what will be sent and then opens this form already filled in. Submitting needs a GitHub account.
-- **Check:** an action recalculates every score from the measured value and checks the test version, the kind of run and plausibility. If everything fits, the result is added to the list and the issue is closed; otherwise the issue says what is wrong.
-- **Remove:** comment `/remove` on the result's issue.
+- **Share:** in Gimbo Bench under *Results*, pick your result and click *Share online*. Gimbo Bench shows what will be sent and then sends it with one click: no sign-in, no form, no name.
+- **Check:** an action picks up new results every 10 minutes, recalculates every score from the measured value and checks the test version, the kind of run and plausibility. If everything fits, the result is added to the list.
+- **Remove:** in Gimbo Bench, *Remove from online list* on the result. This only works from the installation that shared it: it holds a secret key, the result only stores a hash of it. Older results that came in via an issue are removed by commenting `/remove` on the issue.
 
 ## What is stored
 
-Hardware (processor, graphics card, memory, motherboard, drives, Windows version and performance-relevant settings), measurements, points, test version and date of the measurement, plus your GitHub name and the issue number. **Not** sent: names, PC name, serial numbers, network, drive paths and the note on the run.
+Hardware (processor, graphics card, memory, motherboard, drives, Windows version and performance-relevant settings), measurements, points, test version and date of the measurement, plus a hash for removing it later. No name, no account, no IP address (the inbox only counts how often an address shares per day: as a hash, deleted after two days). **Not** sent: names, PC name, serial numbers, network, drive paths and the note on the run.
 
 ## Layout
 
@@ -29,4 +29,5 @@ Hardware (processor, graphics card, memory, motherboard, drives, Windows version
 | `results/<id>.json` | one result with all measurements and the system setup |
 | `tools/accept.py` | check and intake (runs in the action) |
 | `tools/scoring.json` | reference values per test version, as in Gimbo Bench |
-| `tools/config.json` | approval before adding, maximum per day and account |
+| `tools/config.json` | address of the inbox, approval before adding, maximum per day and account (issues) |
+| `worker/` | inbox (Cloudflare Worker): accepts shared results and holds them until the action picks them up |
