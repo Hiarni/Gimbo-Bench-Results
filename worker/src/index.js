@@ -14,8 +14,9 @@
 
 const MAX_BODY = 64 * 1024;
 const MAX_PER_DAY = 20; // geteilte Ergebnisse je Adresse und Tag
-// für alle zusammen: hält die Schreibvorgänge in KV (3 je Anfrage) unter dem Tageskontingent, sonst scheiterte danach jedes Teilen
-const MAX_ALL_PER_DAY = { s: 120, r: 60 };
+// angenommene Ergebnisse für alle zusammen: hält KV unter dem Tageskontingent für Schreibvorgänge
+// shortcut: viele Adressen können das Kontingent trotzdem mit Müll aufbrauchen, bei echtem Andrang den bezahlten Tarif nehmen
+const MAX_ALL_SHARES = 120;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
 const BLOB = /^GB1\.[A-Za-z0-9_-]{20,}$/;
@@ -92,17 +93,21 @@ async function limit(request, env, kind) {
 			throw new Refused('slow_down', 429);
 	}
 	const day = new Date().toISOString().slice(0, 10);
-	const allKey = `d:${day}:${kind}:all`;
-	const all = Number((await env.INBOX.get(allKey)) || 0);
-	if (all >= MAX_ALL_PER_DAY[kind]) throw new Refused('busy', 503);
+	if (kind === 's' && Number((await env.INBOX.get(`d:${day}:s:all`)) || 0) >= MAX_ALL_SHARES) throw new Refused('busy', 503);
 	const key = `d:${day}:${kind}:${who}`;
 	// shortcut: KV zählt nicht atomar, gleichzeitige Anfragen können den Tageszähler überholen; Schnellbremse ist env.RATE
 	const n = Number((await env.INBOX.get(key)) || 0);
 	if (n >= MAX_PER_DAY) throw new Refused('daily_limit', 429);
-	return async () => {
-		await env.INBOX.put(key, String(n + 1), { expirationTtl: 2 * 86400 });
-		await env.INBOX.put(allKey, String(all + 1), { expirationTtl: 2 * 86400 });
-	};
+	return () => bump(env, key, n);
+}
+
+/** Zähler erhöhen, ohne Folgen bei einem Fehler: KV schreibt jeden Schlüssel höchstens einmal je Sekunde. */
+async function bump(env, key, n) {
+	try {
+		await env.INBOX.put(key, String((n ?? Number((await env.INBOX.get(key)) || 0)) + 1), { expirationTtl: 2 * 86400 });
+	} catch {
+		// lieber einmal zu wenig gezählt als ein Ergebnis verloren
+	}
 }
 
 /** „GB1.“ + Base64url(gzip(JSON)) entpacken und die Eckdaten prüfen; die genaue Prüfung macht die Action. */
@@ -135,6 +140,8 @@ async function share(request, env, ctx) {
 	const run = await peek(body.data);
 	const id = String(run.Id).toLowerCase();
 	await env.INBOX.put(`q:${Date.now()}:${id}`, JSON.stringify({ data: body.data, owner, at: new Date().toISOString() }), { expirationTtl: 14 * 86400 });
+	// erst nach dem Speichern zählen: Müll und abgelehnte Anfragen verbrauchen die Grenze für alle nicht
+	ctx.waitUntil(bump(env, `d:${new Date().toISOString().slice(0, 10)}:s:all`));
 	ctx.waitUntil(nudge(env));
 	return json({ ok: true, id }, 202);
 }
