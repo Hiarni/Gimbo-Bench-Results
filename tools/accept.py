@@ -59,7 +59,10 @@ def decode(body):
             text = f.read(2_000_001)
         if len(text) > 2_000_000:
             raise ValueError('too large')
-        return json.loads(text.decode('utf-8'))
+        obj = json.loads(text.decode('utf-8'))
+        # einzelne Ersatzzeichen („\ud800“) lassen sich nicht als UTF-8 speichern: sonst stürzte store() ab und hielte den Eingang 14 Tage auf
+        json.dumps(obj, ensure_ascii=False).encode('utf-8')
+        return obj
     except Exception:
         raise Rejected('Die Daten sind beschädigt (beim Kopieren abgeschnitten?). Bitte noch einmal aus Gimbo Bench teilen.',
                        'The data is damaged (cut off while copying?). Please share again from Gimbo Bench.')
@@ -527,7 +530,8 @@ def main():
     items = [] if CONFIG.get('freigabe') else inbox_items()
     for attempt in range(4):
         known = existing()
-        done = removals(repo, known) + accept(repo, owner, issues, known)
+        # erst aufnehmen, dann entfernen: ein früher „/entfernen“-Kommentar trifft sonst ein noch nicht aufgenommenes Ergebnis nicht
+        done = accept(repo, owner, issues, known) + removals(repo, known)
         keep = set()
         in_added, in_removed, log = take_inbox(items, known, keep)
         added = sum(1 for d in done if d[3] == 'ok') + in_added

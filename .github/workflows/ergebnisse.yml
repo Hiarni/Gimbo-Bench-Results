@@ -41,7 +41,10 @@ jobs:
       group: ergebnisse
       cancel-in-progress: false
     steps:
+      # neuester Stand beim Start, nicht der beim Auslösen: ein wartender Lauf kennt sonst gerade aufgenommene Ergebnisse nicht
       - uses: actions/checkout@v7
+        with:
+          ref: main
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

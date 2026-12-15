@@ -56,6 +56,7 @@ CASES = [
     ('Test-Id als Liste', lambda r: r['Tests'][0].update(Id=['x']), None, 'Unbekannter'),
     ('Zeilen als Zahl', lambda r: r['Setup'][0].update(Rows=5), None, 'OK'),
     ('Setup als Zahl', lambda r: r.update(Setup=7), None, 'OK'),
+    ('einzelnes Ersatzzeichen', lambda r: r.update(Cpu='\ud800'), None, 'beschädigt'),
     ('Test-Id mit Umbruch', lambda r: r['Tests'][0].update(Id='x\n::error::@hiarni'), None, 'x___error___hiarni'),
 ]
 
