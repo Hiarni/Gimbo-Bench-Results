@@ -108,6 +108,10 @@ def _check(run):
     if refs is None:
         raise Rejected(f'Testversion {tv} wird hier (noch) nicht angenommen. Bitte Gimbo Bench aktualisieren und neu messen.',
                        f'Test version {tv} is not accepted here (yet). Please update Gimbo Bench and measure again.')
+    # ab Testversion 3 meldet Gimbo Bench, ob mit den Standard-Messeinstellungen gemessen wurde (kürzer gäbe zu viele Punkte)
+    if tv >= 3 and run.get('StandardSettings') is not True:
+        raise Rejected('Gemessen mit verkürzten Einstellungen. Für die Online-Liste bitte mit den Standardwerten messen.',
+                       'Measured with shortened settings. For the online list please measure with the default values.')
     kind = run.get('Kind')
     if not isinstance(kind, str) or kind not in KINDS:
         raise Rejected('Unbekannte Art von Test.', 'Unknown kind of test.')

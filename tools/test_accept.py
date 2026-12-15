@@ -42,6 +42,7 @@ CASES = [
     ('falscher Bereich', lambda r: r['Tests'][0].update(Category='Gpu'), None, 'falschen Bereich'),
     ('weniger Threads', threads, None, 'Threads'),
     ('Testversion', lambda r: r.update(TestVersion=99), None, 'Testversion 99'),
+    ('verkürzt gemessen', lambda r: r.update(TestVersion=3, StandardSettings=False), None, 'verkürzten'),
     ('Art passt nicht', lambda r: r.update(Kind='cpu'), None, 'Art des Laufs'),
     ('Datum in der Zukunft', lambda r: r.update(When='2031-01-01T00:00:00'), None, 'Datum'),
     ('unbekannter Test', lambda r: r['Tests'].append(dict(r['Tests'][0], Id='cpu.evil.n')), None, 'Unbekannter'),
@@ -85,7 +86,7 @@ def inbox_cases(work, repo):
         ('Eingang zweites', [{'key': 'q:9:d', 'data': enc(r2), 'owner': owner2}], (1, 0, 'aufgenommen')),
         ('Entfernen Hash falsch', [{'key': 'r:10:d', 'id': rid2, 'proof': 'f' * 64}], (0, 0, 'nicht entfernt')),
         ('Entfernen mit Hash', [{'key': 'r:11:d', 'id': rid2, 'proof': owner2}], (0, 1, 'entfernt')),
-        ('Eingang kaputt', [{'key': 'q:12:e', 'data': enc({'Id': str(uuid.uuid4()), 'TestVersion': run['TestVersion'], 'Kind': 'all', 'When': run['When'], 'Tests': [{'Id': ['x']}]}), 'owner': owner}], (0, 0, 'Unbekannter')),
+        ('Eingang kaputt', [{'key': 'q:12:e', 'data': enc({'Id': str(uuid.uuid4()), 'TestVersion': run['TestVersion'], 'StandardSettings': True, 'Kind': 'all', 'When': run['When'], 'Tests': [{'Id': ['x']}]}), 'owner': owner}], (0, 0, 'Unbekannter')),
     ]
     failed = 0
     for name, items, (want_add, want_rm, expect) in steps:
