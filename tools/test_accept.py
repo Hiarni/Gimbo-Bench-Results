@@ -118,6 +118,22 @@ def inbox_cases(work, repo):
     return failed
 
 
+def withdraw_case(repo):
+    """Altes Teilen über GitHub: „/entfernen“ vor der Aufnahme wird zurückgezogen, nicht erst aufgenommen."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('acc', os.path.join(repo, 'tools', 'accept.py'))
+    acc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(acc)
+    issue = {'number': 7, 'state': 'open', 'body': '### Daten\n\n' + enc(run), 'user': {'login': 'x'},
+             'labels': [{'name': 'ergebnis'}, {'name': 'entfernen'}]}
+    acc.gh = lambda method, path, body=None: [issue] if method == 'GET' else None
+    known = {}
+    done = acc.removals('r', known) + acc.accept('r', 'r', [issue], known)
+    ok = len(done) == 1 and done[0][3] == 'no' and done[0][4] == ['entfernt'] and not known
+    print(('ok    ' if ok else 'FALSCH') + f' Zurückgezogen          {done}'[:140])
+    return 0 if ok else 1
+
+
 def main():
     work = tempfile.mkdtemp(prefix='gimbo-accept-')
     try:
@@ -139,6 +155,7 @@ def main():
             failed += not ok
             print(('ok    ' if ok else 'FALSCH') + f' {name:22} {out[:100]}')
         failed += inbox_cases(work, repo)
+        failed += withdraw_case(repo)
         print('alle Gegenproben bestanden' if not failed else f'{failed} Gegenprobe(n) falsch')
         sys.exit(1 if failed else 0)
     finally:

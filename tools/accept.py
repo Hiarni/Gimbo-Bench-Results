@@ -358,6 +358,8 @@ def accept(repo, owner, issues, known):
         labels = {l['name'] for l in issue.get('labels', [])}
         if 'GB1.' not in body and 'ergebnis' not in labels:
             continue  # normale Frage oder Meldung
+        if 'entfernen' in labels:
+            continue  # vor der Aufnahme zurückgezogen: beantwortet und geschlossen wird es in removals()
         if CONFIG.get('freigabe') and 'freigegeben' not in labels:
             if 'wartet auf Freigabe' not in labels:
                 done.append((number, 'Danke! Das Ergebnis wird aufgenommen, sobald es freigegeben ist.',
@@ -489,6 +491,10 @@ def removals(repo, known):
         if hit:
             done.append((number, 'Entfernt. Es verschwindet aus der Liste, sobald sie neu geladen ist.',
                          'Removed. It disappears from the list once it has been reloaded.', None, ['entfernt'], True))
+        elif issue.get('state') == 'open' and ('GB1.' in (issue.get('body') or '') or 'ergebnis' in {l['name'] for l in issue.get('labels', [])}):
+            # noch nicht aufgenommen: gar nicht erst aufnehmen und schließen (sonst nähme es der nächste Lauf doch auf)
+            done.append((number, 'Vor der Aufnahme zurückgezogen: Das Ergebnis wird nicht aufgenommen.',
+                         'Withdrawn before it was added: the result will not be added.', 'no', ['entfernt'], True))
         else:
             done.append((number, 'Zu diesem Issue ist kein Ergebnis gespeichert.', 'No result is stored for this issue.', None, [], True))
     return done
@@ -530,8 +536,8 @@ def main():
     items = [] if CONFIG.get('freigabe') else inbox_items()
     for attempt in range(4):
         known = existing()
-        # erst aufnehmen, dann entfernen: ein früher „/entfernen“-Kommentar trifft sonst ein noch nicht aufgenommenes Ergebnis nicht
-        done = accept(repo, owner, issues, known) + removals(repo, known)
+        # ein früher „/entfernen“ wird in removals() als „zurückgezogen“ beantwortet und geschlossen, accept() überspringt es
+        done = removals(repo, known) + accept(repo, owner, issues, known)
         keep = set()
         in_added, in_removed, log = take_inbox(items, known, keep)
         added = sum(1 for d in done if d[3] == 'ok') + in_added
