@@ -65,11 +65,20 @@ async function sha256(text) {
 	return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Die ersten 64 Bit einer IPv6-Adresse, ausgeschrieben („2001:db8::1“ → „2001:db8:0:0“). */
+function prefix64(ip) {
+	const [head, tail] = ip.split('::');
+	const h = head ? head.split(':') : [];
+	const t = tail !== undefined && tail ? tail.split(':') : [];
+	const full = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+	return full.slice(0, 4).map((b) => (parseInt(b, 16) || 0).toString(16)).join(':');
+}
+
 /** Begrenzung je Adresse: kurz (Rate Limiting, ohne Speicher) und pro Tag (Zähler in KV, läuft nach 2 Tagen ab). */
 async function limit(request, env, kind) {
 	const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-	// IPv6: ein Anschluss bekommt ein ganzes /64, also nur die ersten vier Blöcke zählen
-	const net = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip;
+	// IPv6: ein Anschluss bekommt ein ganzes /64, also nur die ersten vier Blöcke zählen (vorher „::“ ausschreiben)
+	const net = ip.includes(':') ? prefix64(ip) : ip;
 	const who = (await sha256(net + '|' + secret(env))).slice(0, 24); // Adresse nie im Klartext speichern
 	if (env.RATE) {
 		const { success } = await env.RATE.limit({ key: who });
@@ -107,12 +116,12 @@ async function share(request, env, ctx) {
 	const body = await readJson(request);
 	const owner = String(body.owner || '').toLowerCase();
 	if (!HEX64.test(owner)) throw new Refused('bad_owner');
-	// erst begrenzen, dann entpacken: das Entpacken ist der teure Teil
+	// erst begrenzen und zählen, dann entpacken: das Entpacken ist der teure Teil, auch kaputte Daten zählen zum Tageslimit
 	const count = await limit(request, env, 's');
+	await count();
 	const run = await peek(body.data);
 	const id = String(run.Id).toLowerCase();
 	await env.INBOX.put(`q:${Date.now()}:${id}`, JSON.stringify({ data: body.data, owner, at: new Date().toISOString() }), { expirationTtl: 14 * 86400 });
-	await count();
 	ctx.waitUntil(nudge(env));
 	return json({ ok: true, id }, 202);
 }
