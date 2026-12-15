@@ -399,7 +399,7 @@ def owner_of(secret, rid):
 
 def removal_ok(meta, item, rid):
     """Entfernen erlaubt? Der Worker rechnet den Hash schon selbst („proof“) und speichert den Schlüssel der App nicht;
-    „secret“ kam von Workern vor 1.5.2 und läuft mit den alten Einträgen nach 14 Tagen aus."""
+    „secret“ kam von Workern vor 1.9.0 und läuft mit den alten Einträgen nach 14 Tagen aus."""
     owner = (meta or {}).get('owner')
     if not owner:
         return False
@@ -484,7 +484,7 @@ def refused_plan(refused, updated, now):
     """Abgelehntes Entfernen: die App erkennt das Scheitern erst an einer Liste, die mehr als 20 min nach dem Entfernen (nach ihrer Uhr)
     erneuert wurde. Dafür höchstens einmal je Stunde neu bauen (sonst könnte jeder mit öffentlichen Kennungen Commits auslösen) und die
     Aufträge bis dahin im Eingang liegen lassen, höchstens 20. Gibt (neu bauen?, liegen lassen) zurück.
-    Hier 30/35 statt 20 min: ab 1.5.2 stempelt die App mit der Server-Zeit; ältere Versionen und Antworten ohne Date-Kopf nehmen die
+    Hier 30/35 statt 20 min: ab 1.9.0 stempelt die App mit der Server-Zeit; ältere Versionen und Antworten ohne Date-Kopf nehmen die
     PC-Uhr, eine bis 10 min vorgehende passt so noch."""
     def settled(ms, upd):
         return upd is not None and upd > dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc) + dt.timedelta(minutes=30)
