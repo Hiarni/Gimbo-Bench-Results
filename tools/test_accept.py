@@ -135,7 +135,7 @@ def withdraw_case(repo):
 
 
 def refused_case():
-    """Abgelehntes Entfernen: erst nach 25 min und höchstens stündlich neu bauen, bis dahin liegen lassen."""
+    """Abgelehntes Entfernen: erst nach 35 min und höchstens stündlich neu bauen, bis dahin liegen lassen."""
     sys.path.insert(0, HERE)
     import accept
     import datetime as dt
@@ -143,11 +143,12 @@ def refused_case():
     ms = int(t.timestamp() * 1000)
     m = lambda n: dt.timedelta(minutes=n)
     checks = [
-        ('zu früh', accept.refused_plan([('r', ms)], t - m(90), t + m(5)), (False, ['r'])),
-        ('fällig, Liste alt', accept.refused_plan([('r', ms)], t - m(90), t + m(30)), (True, [])),
-        ('fällig, Liste jung', accept.refused_plan([('r', ms)], t + m(10), t + m(30)), (False, ['r'])),
-        ('schon erneuert', accept.refused_plan([('r', ms)], t + m(21), t + m(30)), (False, [])),
-        ('höchstens 20', accept.refused_plan([(str(i), ms) for i in range(30)], t + m(10), t + m(30)), (False, [str(i) for i in range(20)])),
+        ('zu früh', accept.refused_plan([('r', ms)], t - m(90), t + m(30)), (False, ['r'])),
+        ('fällig, Liste alt', accept.refused_plan([('r', ms)], t - m(90), t + m(40)), (True, [])),
+        ('fällig, Liste jung', accept.refused_plan([('r', ms)], t + m(10), t + m(40)), (False, ['r'])),
+        ('erneuert, aber zu knapp für eine vorgehende PC-Uhr', accept.refused_plan([('r', ms)], t + m(25), t + m(40)), (False, ['r'])),
+        ('schon erneuert', accept.refused_plan([('r', ms)], t + m(31), t + m(40)), (False, [])),
+        ('höchstens 20', accept.refused_plan([(str(i), ms) for i in range(30)], t + m(10), t + m(40)), (False, [str(i) for i in range(20)])),
     ]
     bad = sum(got != want for _, got, want in checks)
     for name, got, want in checks:

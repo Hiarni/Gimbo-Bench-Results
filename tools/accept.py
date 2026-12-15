@@ -481,13 +481,15 @@ def index_updated():
 
 
 def refused_plan(refused, updated, now):
-    """Abgelehntes Entfernen: die App erkennt das Scheitern erst an einer Liste, die mehr als 20 min nach dem Entfernen erneuert wurde.
-    Dafür höchstens einmal je Stunde neu bauen (sonst könnte jeder mit öffentlichen Kennungen Commits auslösen) und die Aufträge bis dahin
-    im Eingang liegen lassen, höchstens 20. Gibt (neu bauen?, liegen lassen) zurück."""
+    """Abgelehntes Entfernen: die App erkennt das Scheitern erst an einer Liste, die mehr als 20 min nach dem Entfernen (nach ihrer Uhr)
+    erneuert wurde. Dafür höchstens einmal je Stunde neu bauen (sonst könnte jeder mit öffentlichen Kennungen Commits auslösen) und die
+    Aufträge bis dahin im Eingang liegen lassen, höchstens 20. Gibt (neu bauen?, liegen lassen) zurück.
+    Hier 30/35 statt 20 min: ab 1.5.2 stempelt die App mit der Server-Zeit; ältere Versionen und Antworten ohne Date-Kopf nehmen die
+    PC-Uhr, eine bis 10 min vorgehende passt so noch."""
     def settled(ms, upd):
-        return upd is not None and upd > dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc) + dt.timedelta(minutes=20)
+        return upd is not None and upd > dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc) + dt.timedelta(minutes=30)
     open_ = [(k, ms) for k, ms in refused if not settled(ms, updated)]
-    due = [k for k, ms in open_ if now >= dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc) + dt.timedelta(minutes=25)]
+    due = [k for k, ms in open_ if now >= dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc) + dt.timedelta(minutes=35)]
     rebuild = bool(due) and (updated is None or now - updated >= dt.timedelta(minutes=60))
     after = now if rebuild else updated
     return rebuild, [k for k, ms in open_ if not settled(ms, after)][:20]
