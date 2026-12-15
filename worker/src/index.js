@@ -14,6 +14,8 @@
 
 const MAX_BODY = 64 * 1024;
 const MAX_PER_DAY = 20; // geteilte Ergebnisse je Adresse und Tag
+// für alle zusammen: hält die Schreibvorgänge in KV (3 je Anfrage) unter dem Tageskontingent, sonst scheiterte danach jedes Teilen
+const MAX_ALL_PER_DAY = { s: 120, r: 60 };
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
 const BLOB = /^GB1\.[A-Za-z0-9_-]{20,}$/;
@@ -49,6 +51,8 @@ function json(body, status = 200) {
 }
 
 async function readJson(request) {
+	// nur echtes JSON: ein Formular oder „text/plain“ dürfte jede fremde Webseite unbemerkt aus dem Browser ihrer Besucher senden
+	if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) throw new Refused('bad_request', 415);
 	const len = Number(request.headers.get('content-length') || 0);
 	if (len > MAX_BODY) throw new Refused('too_large', 413);
 	const text = await request.text();
@@ -65,13 +69,13 @@ async function sha256(text) {
 	return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Die ersten 64 Bit einer IPv6-Adresse, ausgeschrieben („2001:db8::1“ → „2001:db8:0:0“). */
-function prefix64(ip) {
+/** Die ersten 64 (bzw. mit blocks = 3: 48) Bit einer IPv6-Adresse, ausgeschrieben („2001:db8::1“ → „2001:db8:0:0“). */
+function prefix64(ip, blocks = 4) {
 	const [head, tail] = ip.split('::');
 	const h = head ? head.split(':') : [];
 	const t = tail !== undefined && tail ? tail.split(':') : [];
 	const full = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
-	return full.slice(0, 4).map((b) => (parseInt(b, 16) || 0).toString(16)).join(':');
+	return full.slice(0, blocks).map((b) => (parseInt(b, 16) || 0).toString(16)).join(':');
 }
 
 /** Begrenzung je Adresse: kurz (Rate Limiting, ohne Speicher) und pro Tag (Zähler in KV, läuft nach 2 Tagen ab). */
@@ -83,13 +87,22 @@ async function limit(request, env, kind) {
 	if (env.RATE) {
 		const { success } = await env.RATE.limit({ key: who });
 		if (!success) throw new Refused('slow_down', 429);
+		// wer ein ganzes /48 hat, hat 65 536 /64: dafür zusätzlich je /48 bremsen
+		if (ip.includes(':') && !(await env.RATE.limit({ key: '48:' + (await sha256(prefix64(ip, 3) + '|' + secret(env))).slice(0, 24) })).success)
+			throw new Refused('slow_down', 429);
 	}
 	const day = new Date().toISOString().slice(0, 10);
+	const allKey = `d:${day}:${kind}:all`;
+	const all = Number((await env.INBOX.get(allKey)) || 0);
+	if (all >= MAX_ALL_PER_DAY[kind]) throw new Refused('busy', 503);
 	const key = `d:${day}:${kind}:${who}`;
 	// shortcut: KV zählt nicht atomar, gleichzeitige Anfragen können den Tageszähler überholen; Schnellbremse ist env.RATE
 	const n = Number((await env.INBOX.get(key)) || 0);
 	if (n >= MAX_PER_DAY) throw new Refused('daily_limit', 429);
-	return () => env.INBOX.put(key, String(n + 1), { expirationTtl: 2 * 86400 });
+	return async () => {
+		await env.INBOX.put(key, String(n + 1), { expirationTtl: 2 * 86400 });
+		await env.INBOX.put(allKey, String(all + 1), { expirationTtl: 2 * 86400 });
+	};
 }
 
 /** „GB1.“ + Base64url(gzip(JSON)) entpacken und die Eckdaten prüfen; die genaue Prüfung macht die Action. */

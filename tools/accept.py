@@ -29,7 +29,8 @@ CONFIG = json.load(open(os.path.join(ROOT, 'tools', 'config.json'), encoding='ut
 BLOB = re.compile(r'GB1\.([A-Za-z0-9_-]{20,})')
 KINDS = {'all': {'Cpu', 'Gpu', 'Memory', 'Disk'}, 'cpu': {'Cpu'}, 'gpu': {'Gpu'}, 'mem': {'Memory'}, 'disk': {'Disk'}}
 PREFIX = {'cpu.': 'Cpu', 'gpu.': 'Gpu', 'mem.': 'Memory', 'disk.': 'Disk'}
-GUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+# \Z statt $: $ ließe in Python einen Zeilenumbruch am Ende durch (Kennung „…\n“ wäre neu und ein ungültiger Dateiname)
+GUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z')
 REMOVE = {'/entfernen', '/remove'}
 GONE = os.path.join(ROOT, 'removed.json')  # Kennungen entfernter Ergebnisse: sie sind öffentlich und dürfen nicht neu eingereicht werden
 
@@ -383,7 +384,7 @@ def accept(repo, owner, issues, known):
 
 # ---------------------------------------------------------------------------------------------- Eingang (Worker)
 
-HEX64 = re.compile(r'^[0-9a-f]{64}$')
+HEX64 = re.compile(r'^[0-9a-f]{64}\Z')
 
 
 def owner_of(secret, rid):
@@ -422,7 +423,7 @@ def inbox_items():
     return [i for i in (got or {}).get('items', []) if isinstance(i, dict) and isinstance(i.get('key'), str)]
 
 
-def take_inbox(items, known):
+def take_inbox(items, known, keep=None):
     """Eingang in der Reihenfolge des Eingangs abarbeiten (Schlüssel „q:<ms>:<id>“ bzw. „r:<ms>:<id>“), damit
     Teilen und gleich wieder Entfernen auch im selben Lauf richtig ausgehen. Gibt (aufgenommen, entfernt, Protokoll) zurück."""
     def when(i):
@@ -439,6 +440,8 @@ def take_inbox(items, known):
                 log.append(f'{k}: entfernt')
             else:
                 log.append(f'{k}: nicht entfernt (unbekannt oder falscher Schlüssel)')
+                if keep is not None and rid not in known:
+                    keep.add(k)
             continue
         owner = str(it.get('owner', '')).lower()
         try:
@@ -525,7 +528,8 @@ def main():
     for attempt in range(4):
         known = existing()
         done = removals(repo, known) + accept(repo, owner, issues, known)
-        in_added, in_removed, log = take_inbox(items, known)
+        keep = set()
+        in_added, in_removed, log = take_inbox(items, known, keep)
         added = sum(1 for d in done if d[3] == 'ok') + in_added
         removed = sum(1 for d in done if d[4] == ['entfernt']) + in_removed
         try:
@@ -545,7 +549,10 @@ def main():
         print('Eingang', line)
     if items:
         # erst jetzt quittieren: ist der Lauf vorher abgebrochen, holt der nächste alles noch einmal ab
-        worker('POST', '/erledigt', {'keys': [i['key'] for i in items]})
+        # Eingang voll (der Worker liefert je Art höchstens 200): ein Entfernen, dessen Ergebnis noch nicht abgeholt ist, liegen lassen,
+        # sonst wäre es quittiert und das Ergebnis käme im nächsten Lauf trotzdem online
+        full = sum(1 for i in items if i['key'].startswith('q:')) >= 200
+        worker('POST', '/erledigt', {'keys': [i['key'] for i in items if not (full and i['key'] in keep)]})
     for number, de, en, close, labels, unmark in done:
         answer(repo, number, de, en, close, labels)
         if unmark:

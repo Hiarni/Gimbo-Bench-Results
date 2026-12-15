@@ -42,6 +42,7 @@ CASES = [
     ('falscher Bereich', lambda r: r['Tests'][0].update(Category='Gpu'), None, 'falschen Bereich'),
     ('weniger Threads', threads, None, 'Threads'),
     ('Testversion', lambda r: r.update(TestVersion=99), None, 'Testversion 99'),
+    ('Kennung mit Umbruch', lambda r: r.update(Id=r['Id'] + '\n'), None, 'Kennung'),
     ('verkürzt gemessen', lambda r: r.update(TestVersion=3, StandardSettings=False), None, 'verkürzten'),
     ('Art passt nicht', lambda r: r.update(Kind='cpu'), None, 'Art des Laufs'),
     ('Datum in der Zukunft', lambda r: r.update(When='2031-01-01T00:00:00'), None, 'Datum'),
@@ -105,6 +106,14 @@ def inbox_cases(work, repo):
     ok = all(e['id'] != rid for e in index['results']) and 'api' in index and 'owner' not in json.dumps(index)
     failed += not ok
     print(('ok    ' if ok else 'FALSCH') + f' Index nach Entfernen   {index["count"]} Ergebnis(se), ohne Besitzer-Hash')
+    # Entfernen eines noch nicht abgeholten Ergebnisses wird vorgemerkt (bei vollem Eingang nicht quittiert)
+    probe = ("import sys; sys.path.insert(0, sys.argv[1]); import accept; keep = set(); "
+             "accept.take_inbox([{'key': 'r:1:x', 'id': '00000000-0000-4000-8000-0000000000aa'}], {}, keep); print(sorted(keep))")
+    out = subprocess.run([sys.executable, '-I', '-X', 'utf8', '-c', probe, os.path.join(repo, 'tools')],
+                         capture_output=True, text=True, encoding='utf-8').stdout.strip()
+    ok = out == "['r:1:x']"
+    failed += not ok
+    print(('ok    ' if ok else 'FALSCH') + f' Entfernen vorgemerkt   {out[:60]}')
     return failed
 
 
