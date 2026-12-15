@@ -31,6 +31,7 @@ KINDS = {'all': {'Cpu', 'Gpu', 'Memory', 'Disk'}, 'cpu': {'Cpu'}, 'gpu': {'Gpu'}
 PREFIX = {'cpu.': 'Cpu', 'gpu.': 'Gpu', 'mem.': 'Memory', 'disk.': 'Disk'}
 GUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 REMOVE = {'/entfernen', '/remove'}
+GONE = os.path.join(ROOT, 'removed.json')  # Kennungen entfernter Ergebnisse: sie sind öffentlich und dürfen nicht neu eingereicht werden
 
 
 class Rejected(Exception):
@@ -67,6 +68,15 @@ def cut(v, n):
     return v[:n] if isinstance(v, str) else ''
 
 
+def safe(v, n=60):
+    """Fremder Text für Antworten und das öffentliche Protokoll: keine Zeilenumbrüche, kein @ oder Markdown."""
+    return re.sub(r'[^\w.-]', '_', cut(v, n))
+
+
+def items_of(v):
+    return v if isinstance(v, list) else []
+
+
 def num(v):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
@@ -78,6 +88,16 @@ def geomean(values):
 
 def check(run):
     """Prüft ein Ergebnis und gibt eine bereinigte Fassung zurück (nur bekannte Felder, Texte gekürzt)."""
+    try:
+        return _check(run)
+    except Rejected:
+        raise
+    except Exception:
+        # fremde Daten mit unerwarteten Typen: ablehnen statt den ganzen Lauf (und damit jeden weiteren) abbrechen
+        raise Rejected('Unbekanntes Format.', 'Unknown format.')
+
+
+def _check(run):
     if not isinstance(run, dict):
         raise Rejected('Unbekanntes Format.', 'Unknown format.')
     rid = run.get('Id')
@@ -89,7 +109,7 @@ def check(run):
         raise Rejected(f'Testversion {tv} wird hier (noch) nicht angenommen. Bitte Gimbo Bench aktualisieren und neu messen.',
                        f'Test version {tv} is not accepted here (yet). Please update Gimbo Bench and measure again.')
     kind = run.get('Kind')
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise Rejected('Unbekannte Art von Test.', 'Unknown kind of test.')
     when = run.get('When')
     try:
@@ -108,8 +128,8 @@ def check(run):
         if not isinstance(t, dict):
             raise Rejected('Unbekanntes Format.', 'Unknown format.')
         tid = t.get('Id')
-        if tid not in refs or tid in seen:
-            raise Rejected(f'Unbekannter oder doppelter Test: {cut(tid, 60)}', f'Unknown or duplicate test: {cut(tid, 60)}')
+        if not isinstance(tid, str) or tid not in refs or tid in seen:
+            raise Rejected(f'Unbekannter oder doppelter Test: {safe(tid)}', f'Unknown or duplicate test: {safe(tid)}')
         seen.add(tid)
         cat = next(c for p, c in PREFIX.items() if tid.startswith(p))
         if t.get('Category') != cat:
@@ -124,8 +144,9 @@ def check(run):
         expect = base * ref / value if tid in SCORING['lowerIsBetter'] else base * value / ref
         if abs(score / expect - 1) > 0.002:
             raise Rejected(f'Die Punkte von Test {tid} passen nicht zum Messwert.', f'The points of test {tid} do not match the measured value.')
-        # mehr als das 40-Fache oder weniger als ein Fünfzigstel des Bezugs-PCs ist kein echter PC
-        if not 200 <= score <= 400_000:
+        # mehr als das 40-Fache oder weniger als ein Tausendstel des Bezugs-PCs ist kein echter PC (die App prüft dasselbe vor dem Teilen;
+        # schwache Grafik im Prozessor oder eine Festplatte im 4K-Test liegen bei 100 bis 200)
+        if not 10 <= score <= 400_000:
             raise Rejected(f'Der Wert von Test {tid} ist nicht plausibel.', f'The value of test {tid} is not plausible.')
         clean_metrics = []
         for m in metrics[:20]:
@@ -150,10 +171,10 @@ def check(run):
 
     # Mehrkern-Tests mit allen Threads, sonst wäre der Prozessor schlechter dargestellt, als er ist
     threads = None
-    for g in run.get('Setup') or []:
+    for g in items_of(run.get('Setup')):
         if isinstance(g, dict) and g.get('Key') == 'cpu':
-            for r in g.get('Rows') or []:
-                m = re.match(r'^\s*\d+\s*/\s*(\d+)\s*$', str(r.get('Value', ''))) if isinstance(r, dict) and r.get('De') == 'Kerne / Threads' else None
+            for r in items_of(g.get('Rows')):
+                m = re.match(r'^\s*\d{1,4}\s*/\s*(\d{1,4})\s*$', str(r.get('Value', ''))) if isinstance(r, dict) and r.get('De') == 'Kerne / Threads' else None
                 if m:
                     threads = int(m.group(1))
     for t in clean_tests:
@@ -164,11 +185,11 @@ def check(run):
                                f'The multi-core tests ran with {used:.0f} of {threads} threads. For the online list please measure with all threads.')
 
     setup = []
-    for g in (run.get('Setup') or [])[:40]:
+    for g in items_of(run.get('Setup'))[:40]:
         if not isinstance(g, dict):
             continue
         rows = []
-        for r in (g.get('Rows') or [])[:60]:
+        for r in items_of(g.get('Rows'))[:60]:
             if isinstance(r, dict):
                 row = {'De': cut(r.get('De'), 80), 'En': cut(r.get('En'), 80), 'Value': cut(r.get('Value'), 300), 'Advanced': r.get('Advanced') is True}
                 if isinstance(r.get('Section'), str):
@@ -224,6 +245,22 @@ def store(run, user, issue, owner=None):
     with open(os.path.join(RESULTS, run['Id'] + '.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump({'meta': meta, 'run': run}, f, ensure_ascii=False, separators=(',', ':'))
     return meta
+
+
+def gone():
+    try:
+        return set(json.load(open(GONE, encoding='utf-8')))
+    except FileNotFoundError:
+        return set()
+
+
+def forget(rid, known):
+    """Ergebnis löschen und seine Kennung merken."""
+    os.remove(os.path.join(RESULTS, rid + '.json'))
+    del known[rid]
+    ids = gone() | {rid}
+    with open(GONE, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(sorted(ids), f)
 
 
 def existing():
@@ -282,7 +319,7 @@ class PushConflict(Exception):
 
 
 def publish(message):
-    git('add', '-A', 'results', 'index.json')
+    git('add', '-A', 'results', 'index.json', *(['removed.json'] if os.path.exists(GONE) else []))
     if subprocess.run(['git', '-C', ROOT, 'diff', '--cached', '--quiet']).returncode == 0:
         return
     git('commit', '-q', '-m', message)
@@ -322,6 +359,8 @@ def accept(repo, owner, issues, known):
             run = check(decode(body))
             if run['Id'] in known:
                 raise Rejected('Dieses Ergebnis ist schon aufgenommen.', 'This result has already been added.')
+            if run['Id'] in gone():
+                raise Rejected('Dieses Ergebnis wurde entfernt.', 'This result has been removed.')
             limit = int(CONFIG.get('maxProTag', 20))
             if user != owner and recent_count(known, user) >= limit:
                 raise Rejected(f'Höchstens {limit} Ergebnisse pro Tag und Konto. Bitte morgen noch einmal öffnen.',
@@ -346,6 +385,18 @@ HEX64 = re.compile(r'^[0-9a-f]{64}$')
 def owner_of(secret, rid):
     """So steht der Besitzer im Ergebnis: Hash aus geheimem Schlüssel und Kennung (je Ergebnis anders, nicht verknüpfbar)."""
     return hashlib.sha256(f'{secret}:{rid}'.encode()).hexdigest()
+
+
+def removal_ok(meta, item, rid):
+    """Entfernen erlaubt? Der Worker rechnet den Hash schon selbst („proof“) und speichert den Schlüssel der App nicht;
+    „secret“ kam von Workern vor 1.5.2 und läuft mit den alten Einträgen nach 14 Tagen aus."""
+    owner = (meta or {}).get('owner')
+    if not owner:
+        return False
+    proof, secret = item.get('proof'), item.get('secret')
+    if isinstance(proof, str):
+        return hmac.compare_digest(owner, proof)
+    return isinstance(secret, str) and hmac.compare_digest(owner, owner_of(secret, rid))
 
 
 def worker(method, path, body=None):
@@ -377,11 +428,9 @@ def take_inbox(items, known):
     for it in sorted(items, key=when):
         k = it['key']
         if k.startswith('r:'):
-            rid, secret = str(it.get('id', '')).lower(), it.get('secret')
-            meta = known.get(rid)
-            if meta and meta.get('owner') and isinstance(secret, str) and hmac.compare_digest(meta['owner'], owner_of(secret, rid)):
-                os.remove(os.path.join(RESULTS, rid + '.json'))
-                del known[rid]
+            rid = str(it.get('id', '')).lower()
+            if rid in known and removal_ok(known[rid], it, rid):
+                forget(rid, known)
                 removed += 1
                 log.append(f'{k}: entfernt')
             else:
@@ -392,6 +441,8 @@ def take_inbox(items, known):
             if not HEX64.match(owner):
                 raise Rejected('Besitzer fehlt.', 'Owner missing.')
             run = check(decode(str(it.get('data', ''))))
+            if run['Id'] in gone():
+                raise Rejected('Dieses Ergebnis wurde entfernt.', 'This result has been removed.')
             if run['Id'] in known:
                 same = hmac.compare_digest(known[run['Id']].get('owner', ''), owner)
                 log.append(f'{k}: ' + ('schon aufgenommen' if same else 'abgelehnt: Kennung schon vergeben'))
@@ -424,8 +475,7 @@ def removals(repo, known):
         number = issue['number']
         hit = [rid for rid, m in known.items() if m['issue'] == number]
         for rid in hit:
-            os.remove(os.path.join(RESULTS, rid + '.json'))
-            del known[rid]
+            forget(rid, known)
         if hit:
             done.append((number, 'Entfernt. Es verschwindet aus der Liste, sobald sie neu geladen ist.',
                          'Removed. It disappears from the list once it has been reloaded.', None, ['entfernt'], True))
@@ -466,7 +516,8 @@ def main():
             f.write('marked=' + ('true' if marked else 'false') + '\n')
         return
     issues = open_issues(repo)
-    items = inbox_items()
+    # Notschalter „freigabe“ gilt auch für den Eingang der App: liegen lassen, nicht quittieren (bleibt 14 Tage im Worker)
+    items = [] if CONFIG.get('freigabe') else inbox_items()
     for attempt in range(4):
         known = existing()
         done = removals(repo, known) + accept(repo, owner, issues, known)
@@ -482,7 +533,7 @@ def main():
         except PushConflict:
             # neuer Stand auf GitHub: eigene Änderungen verwerfen und von vorn
             git('fetch', '-q', 'origin')
-            git('reset', '-q', '--hard', 'origin/HEAD')
+            git('reset', '-q', '--hard', 'origin/main')
             time.sleep(3)
     else:
         raise RuntimeError('push failed')

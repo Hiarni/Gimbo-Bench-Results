@@ -50,6 +50,11 @@ CASES = [
     ('abgeschnitten', None, '### Daten\n\nGB1.' + blob[:len(blob) // 2], 'beschädigt'),
     ('keine Daten', None, 'Hallo, wie geht das?', 'Keine Gimbo-Bench-Daten'),
     ('Unsinn', None, 'GB1.' + 'A' * 400, 'beschädigt'),
+    ('Art als Liste', lambda r: r.update(Kind=[]), None, 'Unbekannte Art'),
+    ('Test-Id als Liste', lambda r: r['Tests'][0].update(Id=['x']), None, 'Unbekannter'),
+    ('Zeilen als Zahl', lambda r: r['Setup'][0].update(Rows=5), None, 'OK'),
+    ('Setup als Zahl', lambda r: r.update(Setup=7), None, 'OK'),
+    ('Test-Id mit Umbruch', lambda r: r['Tests'][0].update(Id='x\n::error::@hiarni'), None, 'x___error___hiarni'),
 ]
 
 
@@ -61,6 +66,10 @@ def inbox_cases(work, repo):
     r = copy.deepcopy(run)
     r['Id'] = rid
     good = enc(r)
+    rid2 = str(uuid.uuid4())
+    owner2 = hashlib.sha256(f'{secret}:{rid2}'.encode()).hexdigest()
+    r2 = copy.deepcopy(run)
+    r2['Id'] = rid2
     bad = copy.deepcopy(r)
     bad['Id'] = str(uuid.uuid4())
     setfirst('score', 1.5)(bad)
@@ -72,6 +81,11 @@ def inbox_cases(work, repo):
         ('Eingang ohne Besitzer', [{'key': 'q:5:c', 'data': good, 'owner': 'x'}], (0, 0, 'Besitzer fehlt')),
         ('Entfernen falsch', [{'key': 'r:6:a', 'id': rid, 'secret': 'z' * 43}], (0, 0, 'nicht entfernt')),
         ('Entfernen richtig', [{'key': 'r:7:a', 'id': rid, 'secret': secret}], (0, 1, 'entfernt')),
+        ('Eingang nach Entfernen', [{'key': 'q:8:a', 'data': good, 'owner': 'e' * 64}], (0, 0, 'wurde entfernt')),
+        ('Eingang zweites', [{'key': 'q:9:d', 'data': enc(r2), 'owner': owner2}], (1, 0, 'aufgenommen')),
+        ('Entfernen Hash falsch', [{'key': 'r:10:d', 'id': rid2, 'proof': 'f' * 64}], (0, 0, 'nicht entfernt')),
+        ('Entfernen mit Hash', [{'key': 'r:11:d', 'id': rid2, 'proof': owner2}], (0, 1, 'entfernt')),
+        ('Eingang kaputt', [{'key': 'q:12:e', 'data': enc({'Id': str(uuid.uuid4()), 'TestVersion': run['TestVersion'], 'Kind': 'all', 'When': run['When'], 'Tests': [{'Id': ['x']}]}), 'owner': owner}], (0, 0, 'Unbekannter')),
     ]
     failed = 0
     for name, items, (want_add, want_rm, expect) in steps:

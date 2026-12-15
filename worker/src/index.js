@@ -68,13 +68,16 @@ async function sha256(text) {
 /** Begrenzung je Adresse: kurz (Rate Limiting, ohne Speicher) und pro Tag (Zähler in KV, läuft nach 2 Tagen ab). */
 async function limit(request, env, kind) {
 	const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-	const who = (await sha256(ip + '|' + secret(env))).slice(0, 24); // Adresse nie im Klartext speichern
+	// IPv6: ein Anschluss bekommt ein ganzes /64, also nur die ersten vier Blöcke zählen
+	const net = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip;
+	const who = (await sha256(net + '|' + secret(env))).slice(0, 24); // Adresse nie im Klartext speichern
 	if (env.RATE) {
 		const { success } = await env.RATE.limit({ key: who });
 		if (!success) throw new Refused('slow_down', 429);
 	}
 	const day = new Date().toISOString().slice(0, 10);
 	const key = `d:${day}:${kind}:${who}`;
+	// shortcut: KV zählt nicht atomar, gleichzeitige Anfragen können den Tageszähler überholen; Schnellbremse ist env.RATE
 	const n = Number((await env.INBOX.get(key)) || 0);
 	if (n >= MAX_PER_DAY) throw new Refused('daily_limit', 429);
 	return () => env.INBOX.put(key, String(n + 1), { expirationTtl: 2 * 86400 });
@@ -104,8 +107,9 @@ async function share(request, env, ctx) {
 	const body = await readJson(request);
 	const owner = String(body.owner || '').toLowerCase();
 	if (!HEX64.test(owner)) throw new Refused('bad_owner');
-	const run = await peek(body.data);
+	// erst begrenzen, dann entpacken: das Entpacken ist der teure Teil
 	const count = await limit(request, env, 's');
+	const run = await peek(body.data);
 	const id = String(run.Id).toLowerCase();
 	await env.INBOX.put(`q:${Date.now()}:${id}`, JSON.stringify({ data: body.data, owner, at: new Date().toISOString() }), { expirationTtl: 14 * 86400 });
 	await count();
@@ -119,7 +123,9 @@ async function remove(request, env, ctx) {
 	const key = String(body.key || '');
 	if (!GUID.test(id) || key.length < 32 || key.length > 200) throw new Refused('bad_request');
 	const count = await limit(request, env, 'r');
-	await env.INBOX.put(`r:${Date.now()}:${id}`, JSON.stringify({ id, secret: key, at: new Date().toISOString() }), { expirationTtl: 14 * 86400 });
+	// nur den Hash speichern, den die Action mit dem Besitzer vergleicht, nie den Schlüssel der App selbst
+	const proof = await sha256(`${key}:${id}`);
+	await env.INBOX.put(`r:${Date.now()}:${id}`, JSON.stringify({ id, proof, at: new Date().toISOString() }), { expirationTtl: 14 * 86400 });
 	await count();
 	ctx.waitUntil(nudge(env));
 	return json({ ok: true, id }, 202);
@@ -138,16 +144,17 @@ function authorized(request, env) {
 async function inbox(request, env) {
 	if (!authorized(request, env)) throw new Refused('unauthorized', 401);
 	const items = [];
-	for (const prefix of ['r:', 'q:']) {
-		let cursor;
+	// je Art höchstens 200: eine Flut von Lösch-Aufträgen verdrängt so keine geteilten Ergebnisse
+	for (const prefix of ['q:', 'r:']) {
+		let cursor, got = 0;
 		do {
 			const page = await env.INBOX.list({ prefix, cursor, limit: 1000 });
 			for (const k of page.keys) {
 				const value = await env.INBOX.get(k.name);
-				if (value) items.push({ ...JSON.parse(value), key: k.name });
-				if (items.length >= 200) break;
+				if (value) items.push({ ...JSON.parse(value), key: k.name }), got++;
+				if (got >= 200) break;
 			}
-			cursor = page.list_complete || items.length >= 200 ? undefined : page.cursor;
+			cursor = page.list_complete || got >= 200 ? undefined : page.cursor;
 		} while (cursor);
 	}
 	return json({ items });
