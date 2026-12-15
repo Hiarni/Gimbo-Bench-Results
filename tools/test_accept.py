@@ -134,6 +134,27 @@ def withdraw_case(repo):
     return 0 if ok else 1
 
 
+def refused_case():
+    """Abgelehntes Entfernen: erst nach 25 min und höchstens stündlich neu bauen, bis dahin liegen lassen."""
+    sys.path.insert(0, HERE)
+    import accept
+    import datetime as dt
+    t = dt.datetime(2026, 1, 1, 12, 0, tzinfo=dt.timezone.utc)
+    ms = int(t.timestamp() * 1000)
+    m = lambda n: dt.timedelta(minutes=n)
+    checks = [
+        ('zu früh', accept.refused_plan([('r', ms)], t - m(90), t + m(5)), (False, ['r'])),
+        ('fällig, Liste alt', accept.refused_plan([('r', ms)], t - m(90), t + m(30)), (True, [])),
+        ('fällig, Liste jung', accept.refused_plan([('r', ms)], t + m(10), t + m(30)), (False, ['r'])),
+        ('schon erneuert', accept.refused_plan([('r', ms)], t + m(21), t + m(30)), (False, [])),
+        ('höchstens 20', accept.refused_plan([(str(i), ms) for i in range(30)], t + m(10), t + m(30)), (False, [str(i) for i in range(20)])),
+    ]
+    bad = sum(got != want for _, got, want in checks)
+    for name, got, want in checks:
+        print(('ok    ' if got == want else 'FALSCH') + f' Entfernen abgelehnt: {name}')
+    return bad
+
+
 def main():
     work = tempfile.mkdtemp(prefix='gimbo-accept-')
     try:
@@ -156,6 +177,7 @@ def main():
             print(('ok    ' if ok else 'FALSCH') + f' {name:22} {out[:100]}')
         failed += inbox_cases(work, repo)
         failed += withdraw_case(repo)
+        failed += refused_case()
         print('alle Gegenproben bestanden' if not failed else f'{failed} Gegenprobe(n) falsch')
         sys.exit(1 if failed else 0)
     finally:

@@ -430,12 +430,13 @@ def inbox_items():
 
 def take_inbox(items, known, keep=None):
     """Eingang in der Reihenfolge des Eingangs abarbeiten (Schlüssel „q:<ms>:<id>“ bzw. „r:<ms>:<id>“), damit
-    Teilen und gleich wieder Entfernen auch im selben Lauf richtig ausgehen. Gibt (aufgenommen, entfernt, Protokoll) zurück.
-    Ein abgelehntes Entfernen ändert nichts und löst keinen Commit aus: sonst könnte jeder mit öffentlichen Kennungen Commits erzeugen."""
+    Teilen und gleich wieder Entfernen auch im selben Lauf richtig ausgehen.
+    Gibt (aufgenommen, entfernt, Protokoll, abgelehnt) zurück; abgelehnt = [(Schlüssel, Zeit ms)] für Entfernen bekannter Ergebnisse
+    mit falschem Schlüssel (siehe refused_plan)."""
     def when(i):
         parts = i['key'].split(':')
         return int(parts[1]) if len(parts) > 2 and parts[1].isdigit() else 0
-    added, removed, log = 0, 0, []
+    added, removed, log, refused = 0, 0, [], []
     for it in sorted(items, key=when):
         k = it['key']
         if k.startswith('r:'):
@@ -446,6 +447,8 @@ def take_inbox(items, known, keep=None):
                 log.append(f'{k}: entfernt')
             else:
                 log.append(f'{k}: nicht entfernt (unbekannt oder falscher Schlüssel)')
+                if rid in known:
+                    refused.append((k, when(it)))
                 if keep is not None and rid not in known:
                     keep.add(k)
             continue
@@ -466,7 +469,28 @@ def take_inbox(items, known, keep=None):
             log.append(f"{k}: aufgenommen, {fmt(summary(run, meta)['total'])} Punkte")
         except Rejected as e:
             log.append(f'{k}: abgelehnt: {e.de}')
-    return added, removed, log
+    return added, removed, log, refused
+
+
+def index_updated():
+    try:
+        u = json.load(open(INDEX, encoding='utf-8'))['updated']
+        return dt.datetime.strptime(u, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=dt.timezone.utc)
+    except Exception:
+        return None
+
+
+def refused_plan(refused, updated, now):
+    """Abgelehntes Entfernen: die App erkennt das Scheitern erst an einer Liste, die mehr als 20 min nach dem Entfernen erneuert wurde.
+    Dafür höchstens einmal je Stunde neu bauen (sonst könnte jeder mit öffentlichen Kennungen Commits auslösen) und die Aufträge bis dahin
+    im Eingang liegen lassen, höchstens 20. Gibt (neu bauen?, liegen lassen) zurück."""
+    def settled(ms, upd):
+        return upd is not None and upd > dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc) + dt.timedelta(minutes=20)
+    open_ = [(k, ms) for k, ms in refused if not settled(ms, updated)]
+    due = [k for k, ms in open_ if now >= dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc) + dt.timedelta(minutes=25)]
+    rebuild = bool(due) and (updated is None or now - updated >= dt.timedelta(minutes=60))
+    after = now if rebuild else updated
+    return rebuild, [k for k, ms in open_ if not settled(ms, after)][:20]
 
 
 def mark_removal(repo, owner, event):
@@ -506,7 +530,7 @@ def main():
         # Eingang ohne Worker: JSON-Datei mit {"items":[…]} wie von GET /eingang
         items = json.load(open(sys.argv[2], encoding='utf-8'))['items']
         known = existing()
-        added, removed, log = take_inbox(items, known)
+        added, removed, log, _ = take_inbox(items, known)
         build_index()
         print(json.dumps({'added': added, 'removed': removed, 'log': log}, ensure_ascii=False))
         return
@@ -543,14 +567,16 @@ def main():
         answered = {d[0] for d in rem}
         done = rem + accept(repo, owner, [i for i in issues if i['number'] not in answered], known)
         keep = set()
-        in_added, in_removed, log = take_inbox(items, known, keep)
+        in_added, in_removed, log, refused = take_inbox(items, known, keep)
         added = sum(1 for d in done if d[3] == 'ok') + in_added
         removed = sum(1 for d in done if d[4] == ['entfernt'] and d[3] != 'no') + in_removed  # zurückgezogen ist nichts entfernt
+        now = dt.datetime.now(dt.timezone.utc)
+        stale, hold = refused_plan(refused, now if (added or removed) else index_updated(), now)
         try:
-            if added or removed:
+            if added or removed or stale:
                 build_index()
                 parts = ([f'{added} Ergebnis(se) aufgenommen'] if added else []) + ([f'{removed} entfernt'] if removed else [])
-                publish(', '.join(parts))
+                publish(', '.join(parts) or 'Liste erneuert (Entfernen abgelehnt)')
             break
         except PushConflict:
             # neuer Stand auf GitHub: eigene Änderungen verwerfen und von vorn
@@ -566,7 +592,7 @@ def main():
         # Eingang voll (der Worker liefert je Art höchstens 200): ein Entfernen, dessen Ergebnis noch nicht abgeholt ist, liegen lassen,
         # sonst wäre es quittiert und das Ergebnis käme im nächsten Lauf trotzdem online
         full = sum(1 for i in items if i['key'].startswith('q:')) >= 200
-        worker('POST', '/erledigt', {'keys': [i['key'] for i in items if not (full and i['key'] in keep)]})
+        worker('POST', '/erledigt', {'keys': [i['key'] for i in items if not (full and i['key'] in keep) and i['key'] not in hold]})
     for number, de, en, close, labels, unmark in done:
         answer(repo, number, de, en, close, labels)
         if unmark:
