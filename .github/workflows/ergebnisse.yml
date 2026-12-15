@@ -26,7 +26,7 @@ jobs:
     outputs:
       marked: ${{ steps.mark.outputs.marked }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: mark
         run: python3 tools/accept.py markieren
         env:
@@ -42,7 +42,7 @@ jobs:
       cancel-in-progress: false
     steps:
       # neuester Stand beim Start, nicht der beim Auslösen: ein wartender Lauf kennt sonst gerade aufgenommene Ergebnisse nicht
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
       - run: |

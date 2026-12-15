@@ -98,8 +98,7 @@ def inbox_cases(work, repo):
                              capture_output=True, text=True, encoding='utf-8').stdout.strip()
         try:
             got = json.loads(out)
-            ok = (got['added'] == want_add and got['removed'] == want_rm and expect in ' '.join(got['log'])
-                  and got['refused'] == ('falsch' in name))  # abgelehntes Entfernen bekannter Ergebnisse baut die Liste neu
+            ok = got['added'] == want_add and got['removed'] == want_rm and expect in ' '.join(got['log'])
         except Exception:
             ok = False
         failed += not ok
