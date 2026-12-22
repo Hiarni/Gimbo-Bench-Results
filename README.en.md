@@ -14,7 +14,7 @@
 
 - **Browse and compare** in Gimbo Bench under *Online*, no account needed: search, filter, sort by points and compare any result test by test with your own. After every test Gimbo Bench shows similar systems.
 - **Share:** in Gimbo Bench under *Results*, pick your result and click *Share online*. Gimbo Bench shows what will be sent and then sends it with one click: no sign-in, no form, no name.
-- **Check:** an action picks up new results every 10 minutes, recalculates every score from the measured value and checks the test version, the kind of run and plausibility. If everything fits, the result is added to the list.
+- **Check:** an action usually picks up new results within a minute or two, recalculates every score from the measured value and checks the test version, the kind of run and plausibility. If everything fits, the result is added to the list.
 - **Remove:** in Gimbo Bench, *Remove from online list* on the result. This only works from the installation that shared it: it holds a secret key, the result only stores a hash of it. Older results that came in via an issue are removed by commenting `/remove` on the issue.
 
 ## What is stored

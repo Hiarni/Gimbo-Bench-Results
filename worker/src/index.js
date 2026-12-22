@@ -201,7 +201,7 @@ async function done(request, env) {
 async function nudge(env) {
 	if (!env.GH_TOKEN) return;
 	try {
-		await fetch(`https://api.github.com/repos/${REPO}/dispatches`, {
+		const res = await fetch(`https://api.github.com/repos/${REPO}/dispatches`, {
 			method: 'POST',
 			headers: {
 				authorization: `Bearer ${env.GH_TOKEN}`,
@@ -211,7 +211,9 @@ async function nudge(env) {
 			},
 			body: JSON.stringify({ event_type: 'eingang' }),
 		});
-	} catch {
-		// der Zeitplan der Action holt es ohnehin ab
+		// 401/403: GH_TOKEN abgelaufen oder widerrufen; bis zu einem neuen dauert die Aufnahme Stunden (nur noch der Zeitplan)
+		if (!res.ok) console.error(`Anstoß abgelehnt: HTTP ${res.status}`);
+	} catch (e) {
+		console.error(`Anstoß gescheitert: ${e}`); // der Zeitplan holt es ab
 	}
 }

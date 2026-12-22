@@ -1,0 +1,17 @@
+# Holt den Eingang des Workers auch dann ab, wenn dessen Anstoß ausfällt. GitHub startet geplante Läufe oft erst nach Stunden.
+# Eigene Datei: Nach 60 Tagen ohne Änderung im Repo schaltet GitHub geplante Workflows ab, das darf den Anstoß nicht mit abschalten.
+name: Zeitplan
+
+on:
+  schedule:
+    - cron: '3-59/10 * * * *' # nicht zur vollen Stunde, da fallen Läufe am ehesten aus
+
+permissions:
+  actions: write
+  contents: write
+  issues: write
+
+jobs:
+  ergebnisse:
+    uses: ./.github/workflows/ergebnisse.yml
+    secrets: inherit

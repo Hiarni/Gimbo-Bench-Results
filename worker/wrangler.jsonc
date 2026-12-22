@@ -4,6 +4,10 @@
 	"main": "src/index.js",
 	"compatibility_date": "2026-12-01",
 	"workers_dev": true,
+	// Fehlermeldungen im Dashboard aufheben (z. B. abgelaufenes GH_TOKEN)
+	"observability": {
+		"enabled": true
+	},
 	// KV „INBOX“ (Warteschlange) trägt die Einrichtung ein: wrangler kv namespace create INBOX --binding INBOX --update-config
 	"ratelimits": [
 		{

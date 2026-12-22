@@ -1,5 +1,5 @@
 # Nimmt eingereichte Ergebnisse auf (tools/accept.py) und entfernt sie auf Wunsch wieder.
-# Seit Gimbo Bench 1.2 kommen sie über den Cloudflare-Worker (worker/): alle 10 Minuten abholen, oder sofort, wenn der Worker anstößt.
+# Seit Gimbo Bench 1.2 kommen sie über den Cloudflare-Worker (worker/), der die Aufnahme sofort anstößt; als Ersatz holt zeitplan.yml sie ab.
 # Issue-Texte und der Eingang sind fremde Eingaben: sie werden nur im Python-Skript gelesen, nie in Befehle eingesetzt.
 name: Ergebnisse
 
@@ -10,8 +10,7 @@ on:
     types: [created]
   repository_dispatch:
     types: [eingang]
-  schedule:
-    - cron: '*/10 * * * *' # Eingang des Workers abholen
+  workflow_call: # von zeitplan.yml
   workflow_dispatch:
 
 permissions:
@@ -19,6 +18,17 @@ permissions:
   issues: write
 
 jobs:
+  zeitplan-an:
+    # nach 60 Tagen ohne Änderung im Repo schaltet GitHub den Zeitplan ab: jeder Lauf schaltet ihn (wieder) ein
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/zeitplan.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   markieren:
     # „/entfernen“ als Label vormerken; läuft ohne Warteschlange, damit kein Wunsch verloren geht
     if: github.event_name == 'issue_comment'

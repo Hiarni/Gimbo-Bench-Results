@@ -14,7 +14,7 @@
 
 - **Ansehen und vergleichen** geht in Gimbo Bench unter *Online*, ohne Konto: suchen, filtern, nach Punkten sortieren und jedes Ergebnis Test für Test mit dem eigenen vergleichen. Nach jedem Test zeigt Gimbo Bench ähnliche Systeme.
 - **Teilen:** in Gimbo Bench unter *Ergebnisse* das eigene Ergebnis wählen und *Online teilen* klicken. Gimbo Bench zeigt vorher, was gesendet wird, und schickt es dann mit einem Klick ab: ohne Anmeldung, ohne Formular, ohne Namen.
-- **Prüfung:** Eine Action holt neue Ergebnisse alle 10 Minuten ab, rechnet jeden Punktwert aus dem Messwert nach und prüft Testversion, Art des Laufs und Plausibilität. Passt alles, kommt das Ergebnis in die Liste.
+- **Prüfung:** Eine Action nimmt neue Ergebnisse meist nach ein, zwei Minuten auf, rechnet jeden Punktwert aus dem Messwert nach und prüft Testversion, Art des Laufs und Plausibilität. Passt alles, kommt das Ergebnis in die Liste.
 - **Entfernen:** in Gimbo Bench beim Ergebnis *Aus Online-Liste nehmen*. Das geht nur von der Installation aus, die es geteilt hat: Sie hat dafür einen geheimen Schlüssel, beim Ergebnis steht nur ein Hash davon. Ältere Ergebnisse, die über ein Issue kamen, werden mit dem Kommentar `/entfernen` im Issue entfernt.
 
 ## Was gespeichert wird
